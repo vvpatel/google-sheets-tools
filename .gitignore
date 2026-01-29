@@ -1,0 +1,14 @@
+# API keys and secrets (if you create any local config files)
+*.env
+config.local.js
+secrets.json
+
+# macOS
+.DS_Store
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

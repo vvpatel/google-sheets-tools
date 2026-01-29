@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      padding: 20px;
+      margin: 0;
+      outline: none;
+    }
+    /* Prevent focus outline on dialog close button */
+    body:focus {
+      outline: none;
+    }
+    .cse-container {
+      width: 100%;
+      height: 600px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      /* Hide scrollbar completely - it will only appear if content overflows */
+      scrollbar-width: none; /* Firefox */
+      -ms-overflow-style: none; /* IE and Edge */
+    }
+    .cse-container::-webkit-scrollbar {
+      display: none; /* Chrome, Safari, Opera */
+    }
+    .error {
+      color: red;
+      padding: 10px;
+      background-color: #ffe6e6;
+      border-radius: 4px;
+    }
+    .loading {
+      text-align: center;
+      padding: 20px;
+      color: #666;
+    }
+    .spinner {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border: 2px solid #f3f3f3;
+      border-top: 2px solid #0077b5;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .search-label {
+      font-size: 15px;
+      color: #666;
+      margin-bottom: 8px;
+      font-weight: normal;
+    }
+    /* Style CSE results to make LinkedIn links clickable */
+    .gsc-result a.gs-title {
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="cse-container" class="cse-container">
+    <div id="loading" class="loading"><span class="spinner"></span>Loading search engine...</div>
+  </div>
+
+  <script>
+    var searchEngineId = '';
+    var prefillName = '<?= name ?>';
+    var cseLoaded = false;
+    var cseLoading = false;
+    
+    // Prevent close button from auto-focusing
+    (function() {
+      // Create a hidden focusable element that will take focus first
+      var hiddenFocus = document.createElement('div');
+      hiddenFocus.setAttribute('tabindex', '0');
+      hiddenFocus.style.position = 'absolute';
+      hiddenFocus.style.left = '-9999px';
+      hiddenFocus.style.width = '1px';
+      hiddenFocus.style.height = '1px';
+      hiddenFocus.style.overflow = 'hidden';
+      document.body.insertBefore(hiddenFocus, document.body.firstChild);
+      
+      // Focus the hidden element immediately
+      setTimeout(function() {
+        hiddenFocus.focus();
+        hiddenFocus.blur();
+      }, 0);
+      
+      // Watch for focus changes and blur the close button if it gets focus
+      var checkFocus = setInterval(function() {
+        var activeEl = document.activeElement;
+        // Check if focus is on a button (likely the close button)
+        if (activeEl && (activeEl.tagName === 'BUTTON' || activeEl.getAttribute('role') === 'button')) {
+          // Check if it's not our search button
+          var isSearchButton = activeEl.closest('.gsc-search-button') || 
+                              activeEl.closest('.gcse-searchbox');
+          if (!isSearchButton) {
+            activeEl.blur();
+            document.body.focus();
+            document.body.blur();
+          }
+        }
+      }, 50);
+      
+      // Stop checking after 2 seconds
+      setTimeout(function() {
+        clearInterval(checkFocus);
+        hiddenFocus.remove();
+      }, 2000);
+    })();
+    
+    // Get Search Engine ID and load CSE
+    google.script.run
+      .withSuccessHandler(function(seId) {
+        if (!seId) {
+          showConfigurationPrompt();
+          return;
+        }
+        searchEngineId = seId;
+        loadCSE();
+      })
+      .withFailureHandler(function(error) {
+        document.getElementById('cse-container').innerHTML = 
+          '<div class="error">Error: ' + error.message + '</div>';
+      })
+      .getSearchEngineId();
+    
+    function loadCSE() {
+      var container = document.getElementById('cse-container');
+      
+      // Check if CSE script is already loaded
+      var existingScript = document.querySelector('script[src*="cse.google.com/cse.js"]');
+      if (existingScript && window.google && window.google.search && window.google.search.cse) {
+        // CSE already loaded, set up the UI with label
+        container.innerHTML = '<div class="search-label">Enter name below:</div>' +
+                             '<div class="gcse-searchbox" data-gname="linkedinsearch"></div>' +
+                             '<div class="gcse-searchresults" data-gname="linkedinsearch"></div>';
+        // Initialize the CSE
+        initializeCSE();
+        return;
+      }
+      
+      // If script exists but CSE not ready, wait a bit
+      if (existingScript && !cseLoaded && !cseLoading) {
+        // Set up the UI with label while waiting
+        container.innerHTML = '<div class="search-label">Enter name below:</div>' +
+                             '<div class="gcse-searchbox" data-gname="linkedinsearch"></div>' +
+                             '<div class="gcse-searchresults" data-gname="linkedinsearch"></div>';
+        cseLoading = true;
+        var checkInterval = setInterval(function() {
+          if (window.google && window.google.search && window.google.search.cse) {
+            clearInterval(checkInterval);
+            cseLoading = false;
+            cseLoaded = true;
+            initializeCSE();
+          }
+        }, 100);
+        setTimeout(function() {
+          clearInterval(checkInterval);
+          if (!cseLoaded) {
+            // Fallback: create new script
+            createCSEScript();
+          }
+        }, 2000);
+        return;
+      }
+      
+      // Create CSE search box and results
+      container.innerHTML = '<div class="search-label">Enter name below:</div>' +
+                           '<div class="gcse-searchbox" data-gname="linkedinsearch"></div>' +
+                           '<div class="gcse-searchresults" data-gname="linkedinsearch"></div>';
+      
+      // Load CSE JavaScript API
+      createCSEScript();
+    }
+    
+    function createCSEScript() {
+      if (cseLoading) return; // Already loading
+      cseLoading = true;
+      
+      var script = document.createElement('script');
+      script.src = 'https://cse.google.com/cse.js?cx=' + searchEngineId;
+      script.async = true;
+      script.onload = function() {
+        cseLoaded = true;
+        cseLoading = false;
+        // Reduced delay - CSE should be ready faster
+        setTimeout(initializeCSE, 300);
+      };
+      script.onerror = function() {
+        cseLoading = false;
+        document.getElementById('cse-container').innerHTML = 
+          '<div class="error">Failed to load search engine. Check your Search Engine ID.</div>';
+      };
+      document.head.appendChild(script);
+    }
+    
+    function initializeCSE() {
+      // If name was pre-filled, search for it
+      if (prefillName) {
+        var searchBox = document.querySelector('.gcse-searchbox input');
+        if (searchBox) {
+          searchBox.value = prefillName;
+          // Trigger search with reduced delay
+          setTimeout(function() {
+            var submitBtn = document.querySelector('.gsc-search-button');
+            if (submitBtn) {
+              submitBtn.click();
+            } else {
+              // Fallback: try Enter key simulation
+              var event = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true });
+              searchBox.dispatchEvent(event);
+            }
+          }, 200);
+        }
+      }
+      
+      // Set up click interception for LinkedIn links
+      setupLinkInterception();
+      
+      // Remove focus from search box - CSE might auto-focus it
+      setTimeout(function() {
+        var box = document.querySelector('.gcse-searchbox input');
+        if (box && document.activeElement === box) {
+          box.blur();
+        }
+      }, 400);
+    }
+    
+    function setupLinkInterception() {
+      // Intercept clicks on LinkedIn links
+      document.addEventListener('click', function(e) {
+        // CSE often wraps result links in a Google redirect (https://www.google.com/url?...),
+        // so we intercept both direct LinkedIn links and google.com/url redirects.
+        var link = e.target.closest('a');
+        if (link) {
+          var rawHref = link.href || link.getAttribute('href') || '';
+          var unwrapped = unwrapGoogleRedirect(rawHref) || rawHref;
+
+          // Only intercept when we can resolve to a LinkedIn profile URL.
+          if (unwrapped && unwrapped.indexOf('linkedin.com/in/') !== -1) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectLinkedInUrl(unwrapped);
+          return false;
+          }
+        }
+      }, true);
+      
+      // Also watch for dynamically added results
+      var observer = new MutationObserver(function() {
+        // Re-setup interception when new results are added
+        setTimeout(setupLinkInterception, 100);
+      });
+      
+      var container = document.getElementById('cse-container');
+      if (container) {
+        observer.observe(container, {
+          childList: true,
+          subtree: true
+        });
+      }
+    }
+    
+    function selectLinkedInUrl(url) {
+      // Clean up URL
+      url = url.trim();
+      if (url.indexOf('http') !== 0) {
+        url = 'https://' + url;
+      }
+      
+      // Show loading message
+      var container = document.getElementById('cse-container');
+      container.innerHTML = '<div class="loading"><span class="spinner"></span>Inserting LinkedIn URL...</div>';
+      
+      google.script.run
+        .withSuccessHandler(function(res) {
+          if (res && res.error) {
+            container.innerHTML = '<div class="error">Error: ' + escapeHtml(res.error) + '</div>';
+            return;
+          }
+          container.innerHTML = '<div style="color: green; font-weight: bold; padding: 20px; text-align: center;">✓ Successfully inserted!</div>';
+          setTimeout(function() {
+            google.script.host.close();
+          }, 1000);
+        })
+        .withFailureHandler(function(error) {
+          container.innerHTML = '<div class="error">Error: ' + escapeHtml(error.message) + '</div>';
+        })
+        .insertLinkedInUrlValidated(url);
+    }
+
+    function unwrapGoogleRedirect(href) {
+      try {
+        if (!href) return '';
+        // Typical forms:
+        // - https://www.google.com/url?q=https%3A%2F%2Fwww.linkedin.com%2Fin%2Ffoo&sa=...
+        // - https://www.google.com/url?url=https%3A%2F%2Fwww.linkedin.com%2Fin%2Ffoo&...
+        if (href.indexOf('https://www.google.com/url') !== 0 && href.indexOf('http://www.google.com/url') !== 0) {
+          return href;
+        }
+        var u = new URL(href);
+        var candidate = u.searchParams.get('q') || u.searchParams.get('url') || '';
+        if (!candidate) return href;
+        // Some candidates are still encoded
+        try { candidate = decodeURIComponent(candidate); } catch (e) {}
+        return candidate;
+      } catch (e) {
+        return href;
+      }
+    }
+    
+    function escapeHtml(text) {
+      var div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+    
+    function showConfigurationPrompt() {
+      var container = document.getElementById('cse-container');
+      container.innerHTML = '<div style="text-align: center; padding: 40px 20px;">' +
+                           '<h3 style="color: #333; margin-bottom: 20px;">Search Engine Not Configured</h3>' +
+                           '<p style="color: #666; margin-bottom: 30px; line-height: 1.6;">' +
+                           'You need to configure your Custom Search Engine ID before you can search for LinkedIn profiles.<br><br>' +
+                           'Click the button below to set it up now.</p>' +
+                           '<button onclick="openConfiguration()" style="padding: 12px 24px; background-color: #0077b5; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: bold;">Configure Search Engine</button>' +
+                           '</div>';
+    }
+    
+    function openConfiguration() {
+      // Close this dialog and open the configuration dialog
+      google.script.host.close();
+      google.script.run
+        .withSuccessHandler(function() {
+          // Configuration dialog will open
+        })
+        .showConfigDialog();
+    }
+  </script>
+</body>
+</html>
